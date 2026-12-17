@@ -72,6 +72,23 @@ render_openclaw_config_if_needed() {
     fi
 }
 
+up_with_rendered_config() {
+    local compose=(docker compose --project-directory "$REPO_DIR")
+    local built_services=()
+    case "${1:-ALL}" in
+        ALL) built_services=(n8n openclaw) ;;
+        n8n|openclaw) built_services=("$1") ;;
+    esac
+
+    if [ "${#built_services[@]}" -gt 0 ]; then
+        "${compose[@]}" build "${built_services[@]}" || return
+    fi
+    if [ "$#" -eq 0 ] || [ "$1" == "openclaw" ]; then
+        render_openclaw_config_if_needed || return
+    fi
+    "${compose[@]}" up -d --no-build "$@"
+}
+
 # 도움말 출력
 show_help() {
     echo -e "${BLUE}Usage:${NC} sh ./scripts/ctl.sh [COMMAND] [CONTAINER]"
@@ -160,10 +177,11 @@ select_container() {
 # 메인 로직
 case "$1" in
     start)
-        render_openclaw_config_if_needed
         select_container "true" "$2"
         if [ "$selected_name" == "ALL" ]; then
-            docker compose --project-directory "$REPO_DIR" up -d
+            up_with_rendered_config || exit $?
+        elif [ "$selected_name" == "openclaw" ] || [ "$selected_name" == "n8n" ]; then
+            up_with_rendered_config "$selected_name" || exit $?
         else
             docker start "$selected_name"
         fi
@@ -179,14 +197,13 @@ case "$1" in
         ;;
 
     restart)
-        render_openclaw_config_if_needed
         select_container "true" "$2"
         if [ "$selected_name" == "ALL" ]; then
-            docker compose --project-directory "$REPO_DIR" pull
-            docker compose --project-directory "$REPO_DIR" up -d
+            docker compose --project-directory "$REPO_DIR" pull || exit $?
+            up_with_rendered_config || exit $?
         else
-            docker compose --project-directory "$REPO_DIR" pull "$selected_name"
-            docker compose --project-directory "$REPO_DIR" up -d "$selected_name"
+            docker compose --project-directory "$REPO_DIR" pull "$selected_name" || exit $?
+            up_with_rendered_config "$selected_name" || exit $?
         fi
         ;;
 
@@ -237,7 +254,7 @@ case "$1" in
     deploy)
         echo -e "${YELLOW}>>> 원격 서버에 배포 중...${NC}"
         git -C "$REPO_DIR" push
-        ssh "${REMOTE_HOST:-ocl}" "cd ~/my-ai-agent && git pull --rebase && sudo bash scripts/render-openclaw-config.sh && docker compose up -d"
+        ssh "${REMOTE_HOST:-ocl}" "cd ~/my-ai-agent && git pull --rebase && docker compose build n8n openclaw && sudo bash scripts/render-openclaw-config.sh && docker compose up -d --no-build"
         ;;
 
     approve-pair)
